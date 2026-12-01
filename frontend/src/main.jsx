@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
 
-const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+const API = (import.meta.env.VITE_API_URL || '').trim().replace(/\/$/, '')
 const MAX_BYTES = 3 * 1024 * 1024
 const Icon = ({name, className=''}) => <span className={`material-symbols-rounded google-icon ${className}`} aria-hidden="true">{name}</span>
 
@@ -43,10 +43,25 @@ function App() {
     if (new Blob([source]).size > MAX_BYTES) { setError('Ukuran script maksimal 3 MB.'); return }
     setBusy(true); setError(''); setResult(''); setInfo(null); setDetection(null); setStatus(mode === 'detect' ? 'Menganalisis script…' : 'Memproses deobfuscation…')
     try {
-      const response = await fetch(`${API}/api/${mode}`, {
+      if (!API) {
+        throw new Error('URL backend belum diatur. Isi VITE_API_URL di Vercel dengan URL backend Docker (contoh: https://nama-api.up.railway.app), lalu redeploy frontend.')
+      }
+      let response
+      try {
+        response = await fetch(`${API}/api/${mode}`, {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({source, filename, options:{annotate, verify}})
-      })
+          body:JSON.stringify({source, filename, options:{annotate, verify}})
+        })
+      } catch (networkError) {
+        throw new Error(`Tidak bisa menghubungi backend di ${API}. Pastikan service backend aktif, URL benar, dan ALLOWED_ORIGINS mengizinkan domain Vercel. Detail: ${networkError.message}`)
+      }
+      const contentType = response.headers.get('content-type') || ''
+      if (!contentType.includes('application/json')) {
+        const hint = response.status === 404
+          ? ` Route /api/${mode} tidak ditemukan di host ${API}. Backend yang benar harus menjalankan backend/server.mjs melalui Docker, bukan deployment frontend Vercel.`
+          : ` Backend mengirim respons non-JSON dari ${API}.`
+        throw new Error(`Backend HTTP ${response.status}.${hint}`)
+      }
       const data = await response.json().catch(() => ({}))
       if (!response.ok || !data.ok) throw new Error(data.error || `Backend error (${response.status})`)
       if (mode === 'detect') { setDetection(data.detection); setStatus('Analisis selesai') }
